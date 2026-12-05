@@ -1,0 +1,37 @@
+name: Setup signing key (run once)
+
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: "Replace the existing key (breaks updates for installed apps!)"
+        type: boolean
+        default: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.SECRETS_PAT }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Stop if a key already exists
+        if: ${{ !inputs.overwrite }}
+        run: |
+          if gh secret list | grep -q '^KEYSTORE_B64'; then
+            echo "A signing key already exists. Re-run with overwrite=true only if you want a new one."
+            exit 1
+          fi
+
+      - name: Generate keystore and save it as secrets
+        run: |
+          PASS=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 24)
+          keytool -genkeypair -keystore release.jks -alias tui-alias \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$PASS" -keypass "$PASS" \
+            -dname "CN=Lunatic, C=KE"
+          base64 -w0 release.jks | gh secret set KEYSTORE_B64
+          printf %s "$PASS" | gh secret set KEYSTORE_PASSWORD
+          printf %s tui-alias | gh secret set KEY_ALIAS
+          printf %s "$PASS" | gh secret set KEY_PASSWORD
+          shred -u release.jks
