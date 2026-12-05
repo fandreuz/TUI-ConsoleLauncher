@@ -1,0 +1,699 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+new file mode 100644
+index 0000000..87387de
+--- /dev/null
++++ b/.github/workflows/build.yml
+@@ -0,0 +1,59 @@
++name: Build APK
++
++on:
++  push:
++    branches: [main, master]
++    tags: ['v*']
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++
++      - uses: gradle/actions/setup-gradle@v4
++
++      # Optional: sign with your own key if these repo secrets exist
++      # (KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD).
++      # Without them the release APK is signed with the debug key.
++      - name: Restore keystore (optional)
++        env:
++          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
++          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
++          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
++          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
++        run: |
++          if [ -n "$KEYSTORE_B64" ]; then
++            echo "$KEYSTORE_B64" | base64 -d > release.jks
++            {
++              echo "storeFile=release.jks"
++              echo "storePassword=$KEYSTORE_PASSWORD"
++              echo "keyAlias=${KEY_ALIAS:-tui-alias}"
++              echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
++            } > local.properties
++          fi
++
++      - name: Build release APK
++        run: |
++          chmod +x gradlew
++          ./gradlew --no-daemon assembleFdroidRelease
++
++      - uses: actions/upload-artifact@v4
++        with:
++          name: tui-fish-release-apk
++          path: app/build/outputs/apk/fdroid/release/*.apk
++
++      - name: Attach APK to GitHub Release (tags only)
++        if: startsWith(github.ref, 'refs/tags/')
++        uses: softprops/action-gh-release@v2
++        with:
++          files: app/build/outputs/apk/fdroid/release/*.apk
+diff --git a/app/build.gradle b/app/build.gradle
+index 3287be5..bc6f04d 100755
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,12 +10,19 @@ android {
+         keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+     }
+ 
++    // Release key is optional: if local.properties + keystore are missing (e.g. CI without secrets)
++    // the release APK falls back to the debug key so it is still installable.
++    def releaseStoreFile = file("../" + (keystoreProperties["storeFile"] ?: "release.jks"))
++    def hasReleaseKey = releaseStoreFile.exists() && keystoreProperties["storePassword"]
++
+     signingConfigs {
+         release {
+-            storeFile file("../" + (keystoreProperties["storeFile"] ?: "release.jks"))
+-            storePassword = keystoreProperties["storePassword"] ?: ""
+-            keyAlias = keystoreProperties["keyAlias"] ?: "tui-alias"
+-            keyPassword = keystoreProperties["keyPassword"] ?: ""
++            if (hasReleaseKey) {
++                storeFile releaseStoreFile
++                storePassword keystoreProperties["storePassword"]
++                keyAlias keystoreProperties["keyAlias"] ?: "tui-alias"
++                keyPassword keystoreProperties["keyPassword"] ?: keystoreProperties["storePassword"]
++            }
+         }
+     }
+ 
+@@ -35,13 +42,13 @@ android {
+ 
+     buildTypes {
+         debug {
+-            signingConfig signingConfigs.release
++            // use the default Android debug key
+         }
+         release {
+             minifyEnabled true
+             shrinkResources true
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+-            signingConfig signingConfigs.release
++            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+         }
+     }
+ 
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/UIManager.java b/app/src/main/java/ohi/andre/consolelauncher/UIManager.java
+index b278a62..8308b45 100755
+--- a/app/src/main/java/ohi/andre/consolelauncher/UIManager.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/UIManager.java
+@@ -64,6 +64,7 @@ import ohi.andre.consolelauncher.managers.NotesManager;
+ import ohi.andre.consolelauncher.managers.TerminalManager;
+ import ohi.andre.consolelauncher.managers.TimeManager;
+ import ohi.andre.consolelauncher.managers.TuiLocationManager;
++import ohi.andre.consolelauncher.managers.FishInputHighlighter;
+ import ohi.andre.consolelauncher.managers.suggestions.SuggestionTextWatcher;
+ import ohi.andre.consolelauncher.managers.suggestions.SuggestionsManager;
+ import ohi.andre.consolelauncher.managers.xml.XMLPrefsManager;
+@@ -1347,6 +1348,7 @@ public class UIManager implements OnTouchListener {
+         }
+ 
+         mTerminalAdapter = new TerminalManager(terminalView, inputView, prefixView, submitView, backView, nextView, deleteView, pasteView, context, mainPack, executer);
++        inputView.addTextChangedListener(new FishInputHighlighter(mainPack));
+ 
+         if (XMLPrefsManager.getBoolean(Suggestions.show_suggestions)) {
+             HorizontalScrollView sv = (HorizontalScrollView) rootView.findViewById(R.id.suggestions_container);
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/FishInputHighlighter.java b/app/src/main/java/ohi/andre/consolelauncher/managers/FishInputHighlighter.java
+new file mode 100644
+index 0000000..c726ab6
+--- /dev/null
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/FishInputHighlighter.java
+@@ -0,0 +1,107 @@
++package ohi.andre.consolelauncher.managers;
++
++import android.text.Editable;
++import android.text.Spanned;
++import android.text.TextWatcher;
++import android.text.style.ForegroundColorSpan;
++
++import ohi.andre.consolelauncher.commands.CommandAbstraction;
++import ohi.andre.consolelauncher.commands.main.MainPack;
++
++/**
++ * fish-style syntax highlighting for the input field:
++ * known command/alias/app = blue, unknown command (once finished) = red,
++ * -options = cyan, "quoted text" = yellow.
++ */
++public class FishInputHighlighter implements TextWatcher {
++
++    private static final int VALID = 0xFF61AFEF;
++    private static final int INVALID = 0xFFE06C75;
++    private static final int OPTION = 0xFF56B6C2;
++    private static final int QUOTE = 0xFFE5C07B;
++
++    private static class HighlightSpan extends ForegroundColorSpan {
++        HighlightSpan(int color) {
++            super(color);
++        }
++    }
++
++    private final MainPack pack;
++
++    public FishInputHighlighter(MainPack pack) {
++        this.pack = pack;
++    }
++
++    @Override
++    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
++
++    @Override
++    public void onTextChanged(CharSequence s, int start, int before, int count) {}
++
++    @Override
++    public void afterTextChanged(Editable s) {
++        HighlightSpan[] old = s.getSpans(0, s.length(), HighlightSpan.class);
++        for (HighlightSpan o : old) s.removeSpan(o);
++
++        int len = s.length();
++        int i = 0;
++        boolean first = true;
++
++        while (i < len) {
++            char c = s.charAt(i);
++            if (Character.isWhitespace(c)) {
++                i++;
++                continue;
++            }
++
++            int start = i;
++            if (c == '"' || c == '\'') {
++                i++;
++                while (i < len && s.charAt(i) != c) i++;
++                if (i < len) i++;
++                paint(s, start, i, QUOTE);
++            } else {
++                while (i < len && !Character.isWhitespace(s.charAt(i))) i++;
++                String word = s.subSequence(start, i).toString();
++
++                if (first) {
++                    boolean finished = i < len;
++                    if (isKnown(word, s.toString().trim())) paint(s, start, i, VALID);
++                    else if (finished) paint(s, start, i, INVALID);
++                } else if (word.startsWith("-") && word.length() > 1) {
++                    paint(s, start, i, OPTION);
++                }
++            }
++            first = false;
++        }
++    }
++
++    private void paint(Editable s, int start, int end, int color) {
++        if (end > start) s.setSpan(new HighlightSpan(color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++    }
++
++    private boolean isKnown(String word, String whole) {
++        if (pack == null) return true;
++        try {
++            if (pack.commandGroup != null) {
++                CommandAbstraction[] cmds = pack.commandGroup.getCommands();
++                if (cmds != null) {
++                    for (CommandAbstraction c : cmds) {
++                        if (c.getClass().getSimpleName().equals(word)) return true;
++                    }
++                }
++            }
++            if (pack.aliasManager != null) {
++                String[] a = pack.aliasManager.getAlias(word, false);
++                if (a != null && a.length > 0 && a[0] != null) return true;
++            }
++            if (pack.appsManager != null) {
++                if (pack.appsManager.findLaunchInfoWithLabel(word, AppsManager.SHOWN_APPS) != null) return true;
++                if (pack.appsManager.findLaunchInfoWithLabel(whole, AppsManager.SHOWN_APPS) != null) return true;
++            }
++        } catch (Exception e) {
++            return true;
++        }
++        return false;
++    }
++}
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java b/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
+index a2da45b..60023cf 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
+@@ -138,7 +138,7 @@ public class TerminalManager {
+         prefixView.setTypeface(Tuils.getTypeface(context));
+         prefixView.setTextColor(XMLPrefsManager.getColor(Theme.input_color));
+         prefixView.setTextSize(ioSize);
+-        prefixView.setText(prefix.endsWith(Tuils.SPACE) ? prefix : prefix + Tuils.SPACE);
++        prefixView.setText(fishPrompt(prefix));
+         this.mPrefix = prefixView;
+ 
+         int toolbarColor = XMLPrefsManager.getColor(Theme.toolbar_color);
+@@ -522,17 +522,37 @@ public class TerminalManager {
+         clearCmdsCount = 0;
+     }
+ 
++    // fish-style prompt: path part in prompt_color, trailing arrow/symbol in enter_color
++    private static CharSequence fishPrompt(String p) {
++        String s = p.endsWith(Tuils.SPACE) ? p : p + Tuils.SPACE;
++        SpannableString ss = new SpannableString(s);
++        int end = s.trim().length();
++        if (end == 0) return ss;
++
++        char last = s.charAt(end - 1);
++        int arrow = (last == '\u276f' || last == '$' || last == '#' || last == '>') ? end - 1 : -1;
++        int pathEnd = arrow == -1 ? end : arrow;
++
++        if (pathEnd > 0) {
++            ss.setSpan(new ForegroundColorSpan(XMLPrefsManager.getColor(Theme.prompt_color)), 0, pathEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        }
++        if (arrow != -1) {
++            ss.setSpan(new ForegroundColorSpan(XMLPrefsManager.getColor(Theme.enter_color)), arrow, arrow + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        }
++        return ss;
++    }
++
+     public void onRoot() {
+         ((Activity) mContext).runOnUiThread(() -> {
+             suMode = true;
+-            mPrefix.setText(suPrefix.endsWith(Tuils.SPACE) ? suPrefix : suPrefix + Tuils.SPACE);
++            mPrefix.setText(fishPrompt(suPrefix));
+         });
+     }
+ 
+     public void onStandard() {
+         ((Activity) mContext).runOnUiThread(() -> {
+             suMode = false;
+-            mPrefix.setText(prefix.endsWith(Tuils.SPACE) ? prefix : prefix + Tuils.SPACE);
++            mPrefix.setText(fishPrompt(prefix));
+         });
+     }
+ }
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Suggestions.java b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Suggestions.java
+index 6649024..792c022 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Suggestions.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Suggestions.java
+@@ -29,7 +29,7 @@ public enum Suggestions implements XMLPrefsSave {
+     transparent_suggestions {
+         @Override
+         public String defaultValue() {
+-            return "false";
++            return "true";
+         }
+ 
+         @Override
+@@ -45,7 +45,7 @@ public enum Suggestions implements XMLPrefsSave {
+     default_text_color {
+         @Override
+         public String defaultValue() {
+-            return "#000000";
++            return "#d7dae0";
+         }
+ 
+         @Override
+@@ -67,7 +67,7 @@ public enum Suggestions implements XMLPrefsSave {
+     apps_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#98c379";
+         }
+ 
+         @Override
+@@ -89,7 +89,7 @@ public enum Suggestions implements XMLPrefsSave {
+     alias_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#c678dd";
+         }
+ 
+         @Override
+@@ -111,7 +111,7 @@ public enum Suggestions implements XMLPrefsSave {
+     cmd_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#61afef";
+         }
+ 
+         @Override
+@@ -133,7 +133,7 @@ public enum Suggestions implements XMLPrefsSave {
+     song_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#e06c75";
+         }
+ 
+         @Override
+@@ -155,7 +155,7 @@ public enum Suggestions implements XMLPrefsSave {
+     contact_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#e5c07b";
+         }
+ 
+         @Override
+@@ -177,7 +177,7 @@ public enum Suggestions implements XMLPrefsSave {
+     file_text_color {
+         @Override
+         public String defaultValue() {
+-            return "";
++            return "#56b6c2";
+         }
+ 
+         @Override
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Theme.java b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Theme.java
+index f0a16cd..15aae18 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Theme.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Theme.java
+@@ -13,7 +13,7 @@ public enum Theme implements XMLPrefsSave {
+     input_color {
+         @Override
+         public String defaultValue() {
+-            return "#ff00ff00";
++            return "#ffd7dae0";
+         }
+ 
+         @Override
+@@ -24,7 +24,7 @@ public enum Theme implements XMLPrefsSave {
+     output_color {
+         @Override
+         public String defaultValue() {
+-            return "#ffffffff";
++            return "#ffd7dae0";
+         }
+ 
+         @Override
+@@ -32,10 +32,21 @@ public enum Theme implements XMLPrefsSave {
+             return "Output color";
+         }
+     },
++    prompt_color {
++        @Override
++        public String defaultValue() {
++            return "#ff56b6c2";
++        }
++
++        @Override
++        public String info() {
++            return "Color of the prompt path/prefix (the arrow uses enter_color)";
++        }
++    },
+     bg_color {
+         @Override
+         public String defaultValue() {
+-            return "#00000000";
++            return "#ff0f1115";
+         }
+ 
+         @Override
+@@ -46,7 +57,7 @@ public enum Theme implements XMLPrefsSave {
+     device_color {
+         @Override
+         public String defaultValue() {
+-            return "#ffff9800";
++            return "#ff7f8794";
+         }
+ 
+         @Override
+@@ -57,7 +68,7 @@ public enum Theme implements XMLPrefsSave {
+     battery_color_high {
+         @Override
+         public String defaultValue() {
+-            return "#4CAF50";
++            return "#98c379";
+         }
+ 
+         @Override
+@@ -68,7 +79,7 @@ public enum Theme implements XMLPrefsSave {
+     battery_color_medium {
+         @Override
+         public String defaultValue() {
+-            return "#FFEB3B";
++            return "#e5c07b";
+         }
+ 
+         @Override
+@@ -79,7 +90,7 @@ public enum Theme implements XMLPrefsSave {
+     battery_color_low {
+         @Override
+         public String defaultValue() {
+-            return "#FF5722";
++            return "#e06c75";
+         }
+ 
+         @Override
+@@ -90,7 +101,7 @@ public enum Theme implements XMLPrefsSave {
+     time_color {
+         @Override
+         public String defaultValue() {
+-            return "#03A9F4";
++            return "#ff7f8794";
+         }
+ 
+         @Override
+@@ -101,7 +112,7 @@ public enum Theme implements XMLPrefsSave {
+     storage_color {
+         @Override
+         public String defaultValue() {
+-            return "#9C27B0";
++            return "#ff7f8794";
+         }
+ 
+         @Override
+@@ -112,7 +123,7 @@ public enum Theme implements XMLPrefsSave {
+     ram_color {
+         @Override
+         public String defaultValue() {
+-            return "#fff44336";
++            return "#ff7f8794";
+         }
+ 
+         @Override
+@@ -123,7 +134,7 @@ public enum Theme implements XMLPrefsSave {
+     network_info_color {
+         @Override
+         public String defaultValue() {
+-            return "#FFCA28";
++            return "#ff7f8794";
+         }
+ 
+         @Override
+@@ -145,7 +156,7 @@ public enum Theme implements XMLPrefsSave {
+     toolbar_color {
+         @Override
+         public String defaultValue() {
+-            return "#ffffff";
++            return "#d7dae0";
+         }
+ 
+         @Override
+@@ -156,7 +167,7 @@ public enum Theme implements XMLPrefsSave {
+     enter_color {
+         @Override
+         public String defaultValue() {
+-            return "#ffffffff";
++            return "#ffe5c07b";
+         }
+ 
+         @Override
+@@ -167,7 +178,7 @@ public enum Theme implements XMLPrefsSave {
+     cursor_color {
+         @Override
+         public String defaultValue() {
+-            return "#ffffff";
++            return "#d7dae0";
+         }
+ 
+         @Override
+@@ -189,7 +200,7 @@ public enum Theme implements XMLPrefsSave {
+     alias_content_color {
+         @Override
+         public String defaultValue() {
+-            return "#1DE9B6";
++            return "#c678dd";
+         }
+ 
+         @Override
+@@ -200,7 +211,7 @@ public enum Theme implements XMLPrefsSave {
+     statusbar_color {
+         @Override
+         public String defaultValue() {
+-            return "#000000";
++            return "#0f1115";
+         }
+ 
+         @Override
+@@ -211,7 +222,7 @@ public enum Theme implements XMLPrefsSave {
+     navigationbar_color {
+         @Override
+         public String defaultValue() {
+-            return "#000000";
++            return "#0f1115";
+         }
+ 
+         @Override
+@@ -222,7 +233,7 @@ public enum Theme implements XMLPrefsSave {
+     app_installed_color {
+         @Override
+         public String defaultValue() {
+-            return "#FF7043";
++            return "#e5c07b";
+         }
+ 
+         @Override
+@@ -233,7 +244,7 @@ public enum Theme implements XMLPrefsSave {
+     app_uninstalled_color {
+         @Override
+         public String defaultValue() {
+-            return "#FF7043";
++            return "#e5c07b";
+         }
+ 
+         @Override
+@@ -244,7 +255,7 @@ public enum Theme implements XMLPrefsSave {
+     hint_color {
+         @Override
+         public String defaultValue() {
+-            return "#4CAF50";
++            return "#7f8794";
+         }
+ 
+         @Override
+@@ -288,7 +299,7 @@ public enum Theme implements XMLPrefsSave {
+     link_color {
+         @Override
+         public String defaultValue() {
+-            return "#0000EE";
++            return "#61afef";
+         }
+ 
+         @Override
+@@ -332,7 +343,7 @@ public enum Theme implements XMLPrefsSave {
+     session_info_color {
+         @Override
+         public String defaultValue() {
+-            return "#888888";
++            return "#7f8794";
+         }
+ 
+         @Override
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Ui.java b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Ui.java
+index fcf6912..9e15e1f 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Ui.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/xml/options/Ui.java
+@@ -47,7 +47,7 @@ public enum Ui implements XMLPrefsSave {
+     ram_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -63,7 +63,7 @@ public enum Ui implements XMLPrefsSave {
+     battery_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -79,7 +79,7 @@ public enum Ui implements XMLPrefsSave {
+     device_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -95,7 +95,7 @@ public enum Ui implements XMLPrefsSave {
+     time_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -111,7 +111,7 @@ public enum Ui implements XMLPrefsSave {
+     storage_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -127,7 +127,7 @@ public enum Ui implements XMLPrefsSave {
+     network_size {
+         @Override
+         public String defaultValue() {
+-            return "13";
++            return "11";
+         }
+ 
+         @Override
+@@ -159,7 +159,7 @@ public enum Ui implements XMLPrefsSave {
+     input_output_size {
+         @Override
+         public String defaultValue() {
+-            return "15";
++            return "14";
+         }
+ 
+         @Override
+@@ -239,7 +239,7 @@ public enum Ui implements XMLPrefsSave {
+     show_network_info {
+         @Override
+         public String defaultValue() {
+-            return "true";
++            return "false";
+         }
+ 
+         @Override
+@@ -255,7 +255,7 @@ public enum Ui implements XMLPrefsSave {
+     show_storage_info {
+         @Override
+         public String defaultValue() {
+-            return "true";
++            return "false";
+         }
+ 
+         @Override
+@@ -351,7 +351,7 @@ public enum Ui implements XMLPrefsSave {
+     system_wallpaper {
+         @Override
+         public String defaultValue() {
+-            return "true";
++            return "false";
+         }
+ 
+         @Override
+@@ -511,7 +511,7 @@ public enum Ui implements XMLPrefsSave {
+     input_prefix {
+         @Override
+         public String defaultValue() {
+-            return "$";
++            return "~ \u276f";
+         }
+ 
+         @Override
+@@ -527,7 +527,7 @@ public enum Ui implements XMLPrefsSave {
+     input_root_prefix {
+         @Override
+         public String defaultValue() {
+-            return "#";
++            return "# \u276f";
+         }
+ 
+         @Override

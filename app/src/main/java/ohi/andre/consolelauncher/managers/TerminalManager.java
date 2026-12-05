@@ -138,7 +138,7 @@ public class TerminalManager {
         prefixView.setTypeface(Tuils.getTypeface(context));
         prefixView.setTextColor(XMLPrefsManager.getColor(Theme.input_color));
         prefixView.setTextSize(ioSize);
-        prefixView.setText(prefix.endsWith(Tuils.SPACE) ? prefix : prefix + Tuils.SPACE);
+        prefixView.setText(fishPrompt(prefix));
         this.mPrefix = prefixView;
 
         int toolbarColor = XMLPrefsManager.getColor(Theme.toolbar_color);
@@ -522,17 +522,37 @@ public class TerminalManager {
         clearCmdsCount = 0;
     }
 
+    // fish-style prompt: path part in prompt_color, trailing arrow/symbol in enter_color
+    private static CharSequence fishPrompt(String p) {
+        String s = p.endsWith(Tuils.SPACE) ? p : p + Tuils.SPACE;
+        SpannableString ss = new SpannableString(s);
+        int end = s.trim().length();
+        if (end == 0) return ss;
+
+        char last = s.charAt(end - 1);
+        int arrow = (last == '\u276f' || last == '$' || last == '#' || last == '>') ? end - 1 : -1;
+        int pathEnd = arrow == -1 ? end : arrow;
+
+        if (pathEnd > 0) {
+            ss.setSpan(new ForegroundColorSpan(XMLPrefsManager.getColor(Theme.prompt_color)), 0, pathEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (arrow != -1) {
+            ss.setSpan(new ForegroundColorSpan(XMLPrefsManager.getColor(Theme.enter_color)), arrow, arrow + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return ss;
+    }
+
     public void onRoot() {
         ((Activity) mContext).runOnUiThread(() -> {
             suMode = true;
-            mPrefix.setText(suPrefix.endsWith(Tuils.SPACE) ? suPrefix : suPrefix + Tuils.SPACE);
+            mPrefix.setText(fishPrompt(suPrefix));
         });
     }
 
     public void onStandard() {
         ((Activity) mContext).runOnUiThread(() -> {
             suMode = false;
-            mPrefix.setText(prefix.endsWith(Tuils.SPACE) ? prefix : prefix + Tuils.SPACE);
+            mPrefix.setText(fishPrompt(prefix));
         });
     }
 }

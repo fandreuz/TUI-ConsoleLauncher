@@ -10,12 +10,19 @@ android {
         keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
     }
 
+    // Release key is optional: if local.properties + keystore are missing (e.g. CI without secrets)
+    // the release APK falls back to the debug key so it is still installable.
+    def releaseStoreFile = file("../" + (keystoreProperties["storeFile"] ?: "release.jks"))
+    def hasReleaseKey = releaseStoreFile.exists() && keystoreProperties["storePassword"]
+
     signingConfigs {
         release {
-            storeFile file("../" + (keystoreProperties["storeFile"] ?: "release.jks"))
-            storePassword = keystoreProperties["storePassword"] ?: ""
-            keyAlias = keystoreProperties["keyAlias"] ?: "tui-alias"
-            keyPassword = keystoreProperties["keyPassword"] ?: ""
+            if (hasReleaseKey) {
+                storeFile releaseStoreFile
+                storePassword keystoreProperties["storePassword"]
+                keyAlias keystoreProperties["keyAlias"] ?: "tui-alias"
+                keyPassword keystoreProperties["keyPassword"] ?: keystoreProperties["storePassword"]
+            }
         }
     }
 
@@ -35,13 +42,13 @@ android {
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.release
+            // use the default Android debug key
         }
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 
