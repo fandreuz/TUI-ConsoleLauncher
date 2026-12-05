@@ -47,7 +47,7 @@ public enum Ui implements XMLPrefsSave {
     ram_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -63,7 +63,7 @@ public enum Ui implements XMLPrefsSave {
     battery_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -79,7 +79,7 @@ public enum Ui implements XMLPrefsSave {
     device_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -95,7 +95,7 @@ public enum Ui implements XMLPrefsSave {
     time_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -111,7 +111,7 @@ public enum Ui implements XMLPrefsSave {
     storage_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -127,7 +127,7 @@ public enum Ui implements XMLPrefsSave {
     network_size {
         @Override
         public String defaultValue() {
-            return "13";
+            return "11";
         }
 
         @Override
@@ -159,7 +159,7 @@ public enum Ui implements XMLPrefsSave {
     input_output_size {
         @Override
         public String defaultValue() {
-            return "15";
+            return "14";
         }
 
         @Override
@@ -239,7 +239,7 @@ public enum Ui implements XMLPrefsSave {
     show_network_info {
         @Override
         public String defaultValue() {
-            return "true";
+            return "false";
         }
 
         @Override
@@ -255,7 +255,7 @@ public enum Ui implements XMLPrefsSave {
     show_storage_info {
         @Override
         public String defaultValue() {
-            return "true";
+            return "false";
         }
 
         @Override
@@ -351,7 +351,7 @@ public enum Ui implements XMLPrefsSave {
     system_wallpaper {
         @Override
         public String defaultValue() {
-            return "true";
+            return "false";
         }
 
         @Override
@@ -511,7 +511,7 @@ public enum Ui implements XMLPrefsSave {
     input_prefix {
         @Override
         public String defaultValue() {
-            return "$";
+            return "~ \u276f";
         }
 
         @Override
@@ -527,7 +527,7 @@ public enum Ui implements XMLPrefsSave {
     input_root_prefix {
         @Override
         public String defaultValue() {
-            return "#";
+            return "# \u276f";
         }
 
         @Override

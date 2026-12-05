@@ -13,7 +13,7 @@ public enum Theme implements XMLPrefsSave {
     input_color {
         @Override
         public String defaultValue() {
-            return "#ff00ff00";
+            return "#ffd7dae0";
         }
 
         @Override
@@ -24,7 +24,7 @@ public enum Theme implements XMLPrefsSave {
     output_color {
         @Override
         public String defaultValue() {
-            return "#ffffffff";
+            return "#ffd7dae0";
         }
 
         @Override
@@ -32,10 +32,21 @@ public enum Theme implements XMLPrefsSave {
             return "Output color";
         }
     },
+    prompt_color {
+        @Override
+        public String defaultValue() {
+            return "#ff56b6c2";
+        }
+
+        @Override
+        public String info() {
+            return "Color of the prompt path/prefix (the arrow uses enter_color)";
+        }
+    },
     bg_color {
         @Override
         public String defaultValue() {
-            return "#00000000";
+            return "#ff0f1115";
         }
 
         @Override
@@ -46,7 +57,7 @@ public enum Theme implements XMLPrefsSave {
     device_color {
         @Override
         public String defaultValue() {
-            return "#ffff9800";
+            return "#ff7f8794";
         }
 
         @Override
@@ -57,7 +68,7 @@ public enum Theme implements XMLPrefsSave {
     battery_color_high {
         @Override
         public String defaultValue() {
-            return "#4CAF50";
+            return "#98c379";
         }
 
         @Override
@@ -68,7 +79,7 @@ public enum Theme implements XMLPrefsSave {
     battery_color_medium {
         @Override
         public String defaultValue() {
-            return "#FFEB3B";
+            return "#e5c07b";
         }
 
         @Override
@@ -79,7 +90,7 @@ public enum Theme implements XMLPrefsSave {
     battery_color_low {
         @Override
         public String defaultValue() {
-            return "#FF5722";
+            return "#e06c75";
         }
 
         @Override
@@ -90,7 +101,7 @@ public enum Theme implements XMLPrefsSave {
     time_color {
         @Override
         public String defaultValue() {
-            return "#03A9F4";
+            return "#ff7f8794";
         }
 
         @Override
@@ -101,7 +112,7 @@ public enum Theme implements XMLPrefsSave {
     storage_color {
         @Override
         public String defaultValue() {
-            return "#9C27B0";
+            return "#ff7f8794";
         }
 
         @Override
@@ -112,7 +123,7 @@ public enum Theme implements XMLPrefsSave {
     ram_color {
         @Override
         public String defaultValue() {
-            return "#fff44336";
+            return "#ff7f8794";
         }
 
         @Override
@@ -123,7 +134,7 @@ public enum Theme implements XMLPrefsSave {
     network_info_color {
         @Override
         public String defaultValue() {
-            return "#FFCA28";
+            return "#ff7f8794";
         }
 
         @Override
@@ -145,7 +156,7 @@ public enum Theme implements XMLPrefsSave {
     toolbar_color {
         @Override
         public String defaultValue() {
-            return "#ffffff";
+            return "#d7dae0";
         }
 
         @Override
@@ -156,7 +167,7 @@ public enum Theme implements XMLPrefsSave {
     enter_color {
         @Override
         public String defaultValue() {
-            return "#ffffffff";
+            return "#ffe5c07b";
         }
 
         @Override
@@ -167,7 +178,7 @@ public enum Theme implements XMLPrefsSave {
     cursor_color {
         @Override
         public String defaultValue() {
-            return "#ffffff";
+            return "#d7dae0";
         }
 
         @Override
@@ -189,7 +200,7 @@ public enum Theme implements XMLPrefsSave {
     alias_content_color {
         @Override
         public String defaultValue() {
-            return "#1DE9B6";
+            return "#c678dd";
         }
 
         @Override
@@ -200,7 +211,7 @@ public enum Theme implements XMLPrefsSave {
     statusbar_color {
         @Override
         public String defaultValue() {
-            return "#000000";
+            return "#0f1115";
         }
 
         @Override
@@ -211,7 +222,7 @@ public enum Theme implements XMLPrefsSave {
     navigationbar_color {
         @Override
         public String defaultValue() {
-            return "#000000";
+            return "#0f1115";
         }
 
         @Override
@@ -222,7 +233,7 @@ public enum Theme implements XMLPrefsSave {
     app_installed_color {
         @Override
         public String defaultValue() {
-            return "#FF7043";
+            return "#e5c07b";
         }
 
         @Override
@@ -233,7 +244,7 @@ public enum Theme implements XMLPrefsSave {
     app_uninstalled_color {
         @Override
         public String defaultValue() {
-            return "#FF7043";
+            return "#e5c07b";
         }
 
         @Override
@@ -244,7 +255,7 @@ public enum Theme implements XMLPrefsSave {
     hint_color {
         @Override
         public String defaultValue() {
-            return "#4CAF50";
+            return "#7f8794";
         }
 
         @Override
@@ -288,7 +299,7 @@ public enum Theme implements XMLPrefsSave {
     link_color {
         @Override
         public String defaultValue() {
-            return "#0000EE";
+            return "#61afef";
         }
 
         @Override
@@ -332,7 +343,7 @@ public enum Theme implements XMLPrefsSave {
     session_info_color {
         @Override
         public String defaultValue() {
-            return "#888888";
+            return "#7f8794";
         }
 
         @Override

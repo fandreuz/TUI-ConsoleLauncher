@@ -1,0 +1,336 @@
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/AliasManager.java b/app/src/main/java/ohi/andre/consolelauncher/managers/AliasManager.java
+index 23f61ae..28fa2f7 100755
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/AliasManager.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/AliasManager.java
+@@ -178,7 +178,14 @@ public class AliasManager {
+         File file = new File(root, PATH);
+ 
+         try {
+-            if(!file.exists()) file.createNewFile();
++            if(!file.exists()) {
++                file.createNewFile();
++
++//                starter aliases on first run
++                java.io.FileWriter starter = new java.io.FileWriter(file);
++                starter.write("a=apps -ls\nn=notes -ls\nw=wifi\nc=clear\n");
++                starter.close();
++            }
+ 
+             BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file)));
+ 
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java b/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
+index 60023cf..ba53698 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/managers/TerminalManager.java
+@@ -5,12 +5,14 @@ import android.content.Context;
+ import android.content.res.ColorStateList;
+ import android.graphics.Color;
+ import android.os.IBinder;
++import android.text.Editable;
+ import android.text.InputType;
+ import android.text.Layout;
+ import android.text.Spannable;
+ import android.text.SpannableString;
+ import android.text.Spanned;
+ import android.text.TextUtils;
++import android.text.TextWatcher;
+ import android.text.style.ForegroundColorSpan;
+ import android.view.KeyEvent;
+ import android.view.View;
+@@ -31,7 +33,9 @@ import ohi.andre.consolelauncher.managers.xml.options.Behavior;
+ import ohi.andre.consolelauncher.managers.xml.options.Theme;
+ import ohi.andre.consolelauncher.managers.xml.options.Ui;
+ import ohi.andre.consolelauncher.tuils.LongClickMovementMethod;
++import ohi.andre.consolelauncher.commands.CommandAbstraction;
+ import ohi.andre.consolelauncher.tuils.LongClickableSpan;
++import ohi.andre.consolelauncher.tuils.OutlineEditText;
+ import ohi.andre.consolelauncher.tuils.PrivateIOReceiver;
+ import ohi.andre.consolelauncher.tuils.Tuils;
+ import ohi.andre.consolelauncher.tuils.interfaces.CommandExecuter;
+@@ -53,7 +57,7 @@ limitations under the License.*/
+ public class TerminalManager {
+ 
+     private final int SCROLL_DELAY = 200;
+-    private final int CMD_LIST_SIZE = 40;
++    private final int CMD_LIST_SIZE = 200;
+ 
+     public static final int CATEGORY_INPUT = 10, CATEGORY_OUTPUT = 11, CATEGORY_NO_COLOR = 20;
+ 
+@@ -73,6 +77,10 @@ public class TerminalManager {
+ 
+     private List<String> cmdList = new ArrayList<>(CMD_LIST_SIZE);
+     private int howBack = -1;
++    private String histPrefix = "";
++    private String currentGhost = "";
++    private static final String HISTORY_PREFS = "tui_history";
++    private static final String HISTORY_KEY = "cmds";
+ 
+     private Runnable mScrollRunnable = new Runnable() {
+         @Override
+@@ -247,6 +255,22 @@ public class TerminalManager {
+         this.mInputView.setInputType(InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+         Tuils.setCursorDrawableColor(this.mInputView, XMLPrefsManager.getColor(Theme.cursor_color));
+         this.mInputView.setHighlightColor(Color.TRANSPARENT);
++
++        loadHistory(context);
++        final int ghostColor = XMLPrefsManager.getColor(Theme.hint_color);
++        this.mInputView.addTextChangedListener(new TextWatcher() {
++            @Override
++            public void beforeTextChanged(CharSequence cs, int st, int c, int af) {}
++
++            @Override
++            public void onTextChanged(CharSequence cs, int st, int b, int c) {}
++
++            @Override
++            public void afterTextChanged(Editable e) {
++                currentGhost = computeGhost(e.toString());
++                if(mInputView instanceof OutlineEditText) ((OutlineEditText) mInputView).setGhost(currentGhost, ghostColor);
++            }
++        });
+         this.mInputView.setOnEditorActionListener((v1, actionId, event) -> {
+             if(!mInputView.hasFocus()) mInputView.requestFocus();
+ 
+@@ -318,11 +342,13 @@ public class TerminalManager {
+ 
+             writeToView(input, CATEGORY_INPUT);
+ 
+-            if(cmdList.size() == CMD_LIST_SIZE) {
++            cmdList.remove(cmd);
++            if(cmdList.size() >= CMD_LIST_SIZE) {
+                 cmdList.remove(0);
+             }
+-            cmdList.add(cmdList.size(), cmd);
++            cmdList.add(cmd);
+             howBack = -1;
++            saveHistory();
+         }
+ 
+ //        DO NOT USE THE INTENT APPROACH
+@@ -338,7 +364,7 @@ public class TerminalManager {
+ //
+ //        LocalBroadcastManager.getInstance(mContext.getApplicationContext()).sendBroadcast(intent);
+ 
+-        executer.execute(cmd, obj);
++        executer.execute(obj == null ? fuzzyLaunch(cmd) : cmd, obj);
+ 
+ //        because it will clear suggestions without refilling them, because "aftertextchanged" wont be called
+ //        if(cmd.length() > 0) LocalBroadcastManager.getInstance(mContext.getApplicationContext()).sendBroadcast(new Intent(UIManager.ACTION_CLEAR_SUGGESTIONS));
+@@ -372,35 +398,144 @@ public class TerminalManager {
+         return mTerminalView.getText().toString();
+     }
+ 
++    private boolean isBrowsing() {
++        return howBack >= 0 && howBack < cmdList.size() && cmdList.get(howBack).equals(getInput());
++    }
++
++    // prefix search: whatever you typed before pressing back filters the history
+     public void onBackPressed() {
+-        if(cmdList.size() > 0) {
++        if(cmdList.size() == 0) return;
++
++        boolean browsing = isBrowsing();
++        int from;
++        if(browsing) {
++            from = howBack - 1;
++        } else {
++            histPrefix = getInput();
++            from = cmdList.size() - 1;
++        }
++
++        while(from >= 0 && (!cmdList.get(from).startsWith(histPrefix) || (!browsing && cmdList.get(from).equals(histPrefix)))) from--;
++        if(from < 0) return;
++
++        howBack = from;
++        setInput(cmdList.get(howBack));
++    }
++
++    // when not browsing history, "next" accepts the ghost suggestion (like the right arrow in fish)
++    public void onNextPressed() {
++        if(!isBrowsing()) {
++            if(currentGhost.length() > 0 && getInput().length() > 0) {
++                setInput(getInput() + currentGhost);
++            }
++            return;
++        }
++
++        int next = howBack + 1;
++        while(next < cmdList.size() && !cmdList.get(next).startsWith(histPrefix)) next++;
++
++        howBack = next;
++        setInput(next >= cmdList.size() ? histPrefix : cmdList.get(next));
++    }
+ 
+-            if(howBack == -1) {
+-                howBack = cmdList.size();
+-            } else if(howBack == 0) {
+-                return;
++    private void loadHistory(Context c) {
++        try {
++            String saved = c.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE).getString(HISTORY_KEY, "");
++            if(saved == null || saved.length() == 0) return;
++
++            for(String line : saved.split("\n")) {
++                if(line.length() > 0) cmdList.add(line);
+             }
+-            howBack--;
++            while(cmdList.size() > CMD_LIST_SIZE) cmdList.remove(0);
++        } catch (Exception e) {
++            Tuils.log(e);
++        }
++    }
+ 
+-            setInput(cmdList.get(howBack));
++    private void saveHistory() {
++        try {
++            StringBuilder sb = new StringBuilder();
++            for(String line : cmdList) sb.append(line).append('\n');
++            mContext.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE).edit().putString(HISTORY_KEY, sb.toString()).apply();
++        } catch (Exception e) {
++            Tuils.log(e);
+         }
+     }
+ 
+-    public void onNextPressed() {
+-        if(howBack != -1 && howBack < cmdList.size()) {
+-            howBack++;
+-
+-            String input;
+-            if(howBack == cmdList.size()) {
+-                input = Tuils.EMPTYSTRING;
+-            } else {
+-                input = cmdList.get(howBack);
++    // ghost suggestion: most recent matching history entry, then most-launched app, then command name
++    private String computeGhost(String in) {
++        if(in.length() == 0) return "";
++
++        for(int i = cmdList.size() - 1; i >= 0; i--) {
++            String h = cmdList.get(i);
++            if(h.length() > in.length() && h.startsWith(in)) return h.substring(in.length());
++        }
++
++        if(in.indexOf(' ') != -1) return "";
++
++        String app = appGhost(in);
++        if(app.length() > 0) return app;
++
++        try {
++            String low = in.toLowerCase();
++            CommandAbstraction[] cmds = mainPack.commandGroup.getCommands();
++            if(cmds != null) {
++                for(CommandAbstraction c : cmds) {
++                    String name = c.getClass().getSimpleName();
++                    if(name.length() > low.length() && name.toLowerCase().startsWith(low)) return name.substring(low.length());
++                }
+             }
++        } catch (Exception e) {
++            return "";
++        }
++        return "";
++    }
++
++    private String appGhost(String in) {
++        if(mainPack == null || mainPack.appsManager == null || in.length() == 0 || in.indexOf(' ') != -1) return "";
+ 
+-            setInput(input);
++        try {
++            String low = in.toLowerCase();
++            AppsManager.LaunchInfo best = null;
++            for(AppsManager.LaunchInfo i : mainPack.appsManager.shownApps()) {
++                if(i == null || i.unspacedLowercaseLabel == null) continue;
++                if(i.unspacedLowercaseLabel.length() > low.length() && i.unspacedLowercaseLabel.startsWith(low)) {
++                    if(best == null || i.launchedTimes > best.launchedTimes) best = i;
++                }
++            }
++            return best == null ? "" : best.unspacedLowercaseLabel.substring(low.length());
++        } catch (Exception e) {
++            return "";
+         }
+     }
+ 
++    // Enter on a partial app name launches the app shown as ghost text.
++    // Real commands, aliases and exact app names are never touched.
++    private String fuzzyLaunch(String cmd) {
++        if(cmd.length() < 2 || cmd.indexOf(' ') != -1) return cmd;
++
++        String rest = appGhost(cmd);
++        if(rest.length() == 0) return cmd;
++
++        try {
++            CommandAbstraction[] cmds = mainPack.commandGroup.getCommands();
++            if(cmds != null) {
++                for(CommandAbstraction c : cmds) {
++                    if(c.getClass().getSimpleName().equals(cmd)) return cmd;
++                }
++            }
++
++            String[] alias = mainPack.aliasManager.getAlias(cmd, false);
++            if(alias != null && alias.length > 0 && alias[0] != null) return cmd;
++
++            if(mainPack.appsManager.findLaunchInfoWithLabel(cmd, AppsManager.SHOWN_APPS) != null) return cmd;
++        } catch (Exception e) {
++            return cmd;
++        }
++
++        return cmd.toLowerCase() + rest;
++    }
++
+     public static final String FORMAT_INPUT = "%i";
+     public static final String FORMAT_OUTPUT = "%o";
+     public static final String FORMAT_PREFIX = "%p";
+diff --git a/app/src/main/java/ohi/andre/consolelauncher/tuils/OutlineEditText.java b/app/src/main/java/ohi/andre/consolelauncher/tuils/OutlineEditText.java
+index 81be2b8..b780560 100644
+--- a/app/src/main/java/ohi/andre/consolelauncher/tuils/OutlineEditText.java
++++ b/app/src/main/java/ohi/andre/consolelauncher/tuils/OutlineEditText.java
+@@ -2,12 +2,27 @@ package ohi.andre.consolelauncher.tuils;
+ 
+ import android.content.Context;
+ import android.graphics.Canvas;
++import android.graphics.Paint;
++import android.text.Layout;
+ import android.util.AttributeSet;
+ 
+ public class OutlineEditText extends androidx.appcompat.widget.AppCompatEditText {
+ 
+     private int drawTimes = -1;
+ 
++    // fish-style autosuggestion, drawn dimmed right after the typed text
++    private String ghost = "";
++    private int ghostColor = 0xFF7F8794;
++    private Paint ghostPaint;
++
++    public void setGhost(String g, int color) {
++        String n = g == null ? "" : g;
++        if (n.equals(ghost) && color == ghostColor) return;
++        ghost = n;
++        ghostColor = color;
++        invalidate();
++    }
++
+     public OutlineEditText(Context context) {
+         super(context);
+     }
+@@ -27,5 +42,24 @@ public class OutlineEditText extends androidx.appcompat.widget.AppCompatEditText
+         }
+ 
+         for(int c = 0; c < drawTimes; c++) super.draw(canvas);
++
++        drawGhost(canvas);
++    }
++
++    private void drawGhost(Canvas canvas) {
++        if(ghost.length() == 0) return;
++
++        CharSequence text = getText();
++        Layout layout = getLayout();
++        if(text == null || text.length() == 0 || layout == null) return;
++
++        int line = layout.getLineForOffset(text.length());
++        float x = getCompoundPaddingLeft() + layout.getLineRight(line) - getScrollX();
++        float y = getExtendedPaddingTop() + layout.getLineBaseline(line);
++
++        if(ghostPaint == null) ghostPaint = new Paint();
++        ghostPaint.set(getPaint());
++        ghostPaint.setColor(ghostColor);
++        canvas.drawText(ghost, x, y, ghostPaint);
+     }
+ }

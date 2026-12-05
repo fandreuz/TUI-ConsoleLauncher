@@ -29,7 +29,7 @@ public enum Suggestions implements XMLPrefsSave {
     transparent_suggestions {
         @Override
         public String defaultValue() {
-            return "false";
+            return "true";
         }
 
         @Override
@@ -45,7 +45,7 @@ public enum Suggestions implements XMLPrefsSave {
     default_text_color {
         @Override
         public String defaultValue() {
-            return "#000000";
+            return "#d7dae0";
         }
 
         @Override
@@ -67,7 +67,7 @@ public enum Suggestions implements XMLPrefsSave {
     apps_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#98c379";
         }
 
         @Override
@@ -89,7 +89,7 @@ public enum Suggestions implements XMLPrefsSave {
     alias_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#c678dd";
         }
 
         @Override
@@ -111,7 +111,7 @@ public enum Suggestions implements XMLPrefsSave {
     cmd_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#61afef";
         }
 
         @Override
@@ -133,7 +133,7 @@ public enum Suggestions implements XMLPrefsSave {
     song_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#e06c75";
         }
 
         @Override
@@ -155,7 +155,7 @@ public enum Suggestions implements XMLPrefsSave {
     contact_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#e5c07b";
         }
 
         @Override
@@ -177,7 +177,7 @@ public enum Suggestions implements XMLPrefsSave {
     file_text_color {
         @Override
         public String defaultValue() {
-            return "";
+            return "#56b6c2";
         }
 
         @Override
