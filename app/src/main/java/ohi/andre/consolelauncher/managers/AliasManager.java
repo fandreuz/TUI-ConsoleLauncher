@@ -178,7 +178,14 @@ public class AliasManager {
         File file = new File(root, PATH);
 
         try {
-            if(!file.exists()) file.createNewFile();
+            if(!file.exists()) {
+                file.createNewFile();
+
+//                starter aliases on first run
+                java.io.FileWriter starter = new java.io.FileWriter(file);
+                starter.write("a=apps -ls\nn=notes -ls\nw=wifi\nc=clear\n");
+                starter.close();
+            }
 
             BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(file)));
 
